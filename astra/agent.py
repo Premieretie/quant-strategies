@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The Astra desk without Codex: the same night run on the OpenAI Responses API, for cron.
+"""The Astra desk on the Claude API: the same night run as astra/night.sh, for cron, no Claude Code needed.
 
-    export OPENAI_API_KEY=...
-    python astra/agent.py                      # gpt-6.3-astra, effort xhigh, 8 hours max
-    python astra/agent.py --effort default     # omit the reasoning setting (persistent reasoning)
+    ant auth login                             # or: export ANTHROPIC_API_KEY=...
+    python astra/agent.py                      # claude-opus-5-5, effort xhigh, 8 hours max
+    python astra/agent.py --effort high        # cheaper; low | medium | high | xhigh | max | default
     python astra/agent.py --dry-run            # no API, no key: a scripted fake model that proves the plumbing
 
 The model gets six tools: list_skills, read_skill, run, read_file, write_file, finish.
@@ -175,43 +175,44 @@ class Desk:
         return q
 
 
+def _tool(name, description, properties, required=()):
+    return {"name": name, "description": description,
+            "input_schema": {"type": "object", "properties": properties, "required": list(required)}}
+
+
 TOOLS = [
-    {"type": "function", "name": "list_skills", "strict": False,
-     "description": "List every skill folder: name, kind (skill, strategy or bot), path of its SKILL.md and whether it has a script that run can start.",
-     "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
-    {"type": "function", "name": "read_skill", "strict": False,
-     "description": "Return the SKILL.md of one skill, strategy or bot (cut at 20 KB).",
-     "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
-    {"type": "function", "name": "run", "strict": False,
-     "description": "Run bots/<name>/bot.py or strategies/<name>/strategy.py (worldquant-101-alphas uses run.py) from the repo root. "
-                    "Full output is saved to out/astra/<date>/<name>.txt; the last 12000 characters come back with the exit code. "
-                    "Timeout 900 s. Each arg must match [A-Za-z0-9_.,:=/+-]+.",
-     "parameters": {"type": "object", "properties": {"name": {"type": "string"},
-                                                     "args": {"type": "array", "items": {"type": "string"}}},
-                    "required": ["name"]}},
-    {"type": "function", "name": "read_file", "strict": False,
-     "description": "Read a text file inside out/ (20000 characters per call; use offset for more).",
-     "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "offset": {"type": "integer"}},
-                    "required": ["path"]}},
-    {"type": "function", "name": "write_file", "strict": False,
-     "description": "Write a text file inside out/astra/ (for example out/astra/<date>/progress.md). Overwrites.",
-     "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "text": {"type": "string"}},
-                    "required": ["path", "text"]}},
-    {"type": "function", "name": "finish", "strict": False,
-     "description": "Write the final memo to out/astra/<date>/memo.md and end the run. Call it once, last.",
-     "parameters": {"type": "object", "properties": {"memo": {"type": "string"}}, "required": ["memo"]}},
+    _tool("list_skills",
+          "List every skill folder: name, kind (skill, strategy or bot), path of its SKILL.md and whether it has a script that run can start.",
+          {}),
+    _tool("read_skill", "Return the SKILL.md of one skill, strategy or bot (cut at 20 KB).",
+          {"name": {"type": "string"}}, ["name"]),
+    _tool("run",
+          "Run bots/<name>/bot.py or strategies/<name>/strategy.py (worldquant-101-alphas uses run.py) from the repo root. "
+          "Full output is saved to out/astra/<date>/<name>.txt; the last 12000 characters come back with the exit code. "
+          "Timeout 900 s. Each arg must match [A-Za-z0-9_.,:=/+-]+.",
+          {"name": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}}}, ["name"]),
+    _tool("read_file", "Read a text file inside out/ (20000 characters per call; use offset for more).",
+          {"path": {"type": "string"}, "offset": {"type": "integer"}}, ["path"]),
+    _tool("write_file", "Write a text file inside out/astra/ (for example out/astra/<date>/progress.md). Overwrites.",
+          {"path": {"type": "string"}, "text": {"type": "string"}}, ["path", "text"]),
+    _tool("finish", "Write the final memo to out/astra/<date>/memo.md and end the run. Call it once, last.",
+          {"memo": {"type": "string"}}, ["memo"]),
 ]
 
 
 # ---------------------------------------------------------------- the models
+#
+# A model has one method, step(results, user_text) -> list of calls.
+#   results:   list of (call_id, output) for the calls of the previous step (empty at the start)
+#   user_text: an extra user message for this step, or None
+#   a call:    dict(id, name, input) where input is a dict
 
 class FakeModel:
-    """Scripted stand-in for the API: proves tools, files and the loop without a key or a network call to OpenAI."""
+    """Scripted stand-in for the API: proves tools, files and the loop without a key or a network call."""
 
     def __init__(self, desk):
         self.desk = desk
         self.gen = self._script()
-        self.results = {}
 
     def _script(self):
         d = self.desk
@@ -227,65 +228,89 @@ class FakeModel:
                 "## aqr-tsmom (out/astra/%s/aqr-tsmom.txt)" % d.date, "", "```", tsmom[-1500:].strip(), "```", ""]
         yield ("finish", {"memo": "\n".join(memo)})
 
-    def step(self, outputs, user_text=None):
-        """outputs: list of (call_id, result) from the previous step (empty at the start)."""
+    def step(self, results, user_text=None):
         try:
-            if not outputs:
+            if not results:
                 call = next(self.gen)
             else:
-                call = self.gen.send(outputs[-1][1])
+                call = self.gen.send(results[-1][1])
         except StopIteration:
             return []
-        return [dict(call_id=f"fake_{time.time_ns()}", name=call[0], arguments=json.dumps(call[1]))]
+        return [dict(id=f"fake_{time.time_ns()}", name=call[0], input=call[1])]
 
 
-class ApiModel:
-    def __init__(self, model, effort, instructions):
+class ClaudeModel:
+    """The desk on the Claude Messages API (Anthropic Python SDK), with a client-side tool loop.
+
+    - The full conversation is kept here and only ever appended to, so the prompt cache stays warm
+      and Claude's thinking blocks stay valid from turn to turn.
+    - Server-side compaction summarizes old turns when the context grows past ~150K tokens,
+      so a run of many hours fits.
+    - Server-side refusal fallback re-runs a declined turn on the model Anthropic recommends.
+    """
+
+    BETAS_COMPACT = "compact-2026-01-12"
+    BETAS_FALLBACK = "server-side-fallback-2026-07-01"
+
+    def __init__(self, model, effort, instructions, fallback=True, max_tokens=64000):
         try:
-            from openai import OpenAI  # lazy: --dry-run needs no package
+            import anthropic  # lazy: --dry-run needs no package
         except ImportError:
-            sys.exit("The openai package is missing. Run: python -m pip install -r astra/requirements.txt")
-        self.client = OpenAI()
+            sys.exit("The anthropic package is missing. Run: python -m pip install -r astra/requirements.txt")
+        self.anthropic = anthropic
+        # Credentials: ANTHROPIC_API_KEY, or a profile from `ant auth login`. The SDK retries 429/5xx itself.
+        self.client = anthropic.Anthropic(max_retries=6)
         self.model = model
         self.effort = effort
         self.instructions = instructions
-        self.prev = None
+        self.fallback = fallback
+        self.max_tokens = max_tokens
+        self.messages = []
         self.text = ""
+        self.usage = dict(input=0, cache_read=0, output=0)
 
-    def _create(self, items):
-        import openai
-        kw = dict(model=self.model, instructions=self.instructions, input=items, tools=TOOLS)
+    def _request(self):
+        betas = [self.BETAS_COMPACT]
+        kw = dict(model=self.model, max_tokens=self.max_tokens, system=self.instructions, tools=TOOLS,
+                  messages=self.messages, thinking={"type": "adaptive"},
+                  cache_control={"type": "ephemeral"},
+                  context_management={"edits": [{"type": "compact_20260112"}]})
         if self.effort != "default":
-            kw["reasoning"] = {"effort": self.effort}
-        if self.prev:
-            kw["previous_response_id"] = self.prev
-        delay = 5
-        for attempt in range(6):
-            try:
-                return self.client.responses.create(**kw)
-            except (openai.APIConnectionError, openai.RateLimitError) as e:
-                err = e
-            except openai.APIStatusError as e:
-                if e.status_code < 500:
-                    raise
-                err = e
-            log(f"api error {err.__class__.__name__}, retry in {delay} s")
-            time.sleep(delay)
-            delay = min(delay * 2, 120)
-        raise err
+            kw["output_config"] = {"effort": self.effort}
+        if self.fallback:
+            betas.append(self.BETAS_FALLBACK)
+            kw["fallbacks"] = "default"
+        # Streaming keeps long thinking turns clear of HTTP timeouts; we only need the final message.
+        with self.client.beta.messages.stream(betas=betas, **kw) as stream:
+            return stream.get_final_message()
 
-    def step(self, outputs, user_text=None):
-        if self.prev is None:
-            items = [{"role": "user", "content": user_text or "Start the night run."}]
-        else:
-            items = [{"type": "function_call_output", "call_id": cid, "output": out} for cid, out in outputs]
-            if user_text:
-                items.append({"role": "user", "content": user_text})
-        resp = self._create(items)
-        self.prev = resp.id
-        self.text = getattr(resp, "output_text", "") or ""
-        return [dict(call_id=i.call_id, name=i.name, arguments=i.arguments)
-                for i in resp.output if getattr(i, "type", "") == "function_call"]
+    def step(self, results, user_text=None):
+        content = [{"type": "tool_result", "tool_use_id": cid, "content": out,
+                    **({"is_error": True} if out.startswith("error") else {})}
+                   for cid, out in results]
+        if user_text or not content:
+            content.append({"type": "text", "text": user_text or "Start the night run."})
+        self.messages.append({"role": "user", "content": content})
+
+        resp = self._request()
+        # Append the full content (thinking, compaction and tool_use blocks included), never just the text.
+        self.messages.append({"role": "assistant", "content": resp.content})
+
+        u = resp.usage
+        self.usage["input"] += u.input_tokens or 0
+        self.usage["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+        self.usage["output"] += u.output_tokens or 0
+        self.text = "".join(b.text for b in resp.content if b.type == "text")
+
+        if resp.stop_reason == "refusal":
+            cat = getattr(getattr(resp, "stop_details", None), "category", None)
+            log(f"model declined this turn (refusal, category {cat})")
+        calls = [dict(id=b.id, name=b.name, input=b.input) for b in resp.content if b.type == "tool_use"]
+        if resp.stop_reason == "max_tokens" and calls:
+            # The last tool call may be cut off: answer every call with an error so the history stays valid.
+            log("hit max_tokens mid tool call: asking the model to retry shorter")
+            return [dict(c, input=None) for c in calls]
+        return calls
 
 
 # ---------------------------------------------------------------- the loop
@@ -308,10 +333,12 @@ def brief(args):
 
 def main():
     global _LOG
-    ap = argparse.ArgumentParser(description="Astra desk on the OpenAI Responses API.")
-    ap.add_argument("--model", default="gpt-6.3-astra")
+    ap = argparse.ArgumentParser(description="Astra desk on the Claude API.")
+    ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="xhigh", choices=EFFORTS,
-                    help="reasoning effort; 'default' omits the setting (use it with persistent reasoning). Default xhigh.")
+                    help="thinking effort; 'default' omits the setting (the model's own default). Default xhigh.")
+    ap.add_argument("--no-fallback", action="store_true",
+                    help="do not re-run a declined turn on Anthropic's fallback model")
     ap.add_argument("--hours", type=float, default=8.0, help="wall-clock cap (default 8)")
     ap.add_argument("--max-steps", type=int, default=300, help="cap on model turns (default 300)")
     ap.add_argument("--dry-run", action="store_true", help="scripted fake model, no API and no key")
@@ -335,9 +362,7 @@ def main():
         model = FakeModel(desk)
         log(f"dry run, {len(desk.items)} skills on disk, output in {desk._rel(desk.out)}/")
     else:
-        if not os.environ.get("OPENAI_API_KEY"):
-            sys.exit("OPENAI_API_KEY is not set. Set it, or use --dry-run.")
-        model = ApiModel(a.model, a.effort, instructions)
+        model = ClaudeModel(a.model, a.effort, instructions, fallback=not a.no_fallback)
         log(f"model {a.model}, effort {a.effort}, cap {a.hours} h / {a.max_steps} steps, output in {desk._rel(desk.out)}/")
 
     start = time.time()
@@ -366,15 +391,15 @@ def main():
             user_text = "Continue the night run. When everything is done call finish with the memo."
             continue
         for c in calls:
-            try:
-                args = json.loads(c["arguments"] or "{}")
-                out = desk.call(c["name"], args)
-            except json.JSONDecodeError:
+            args = c["input"]
+            if not isinstance(args, dict):
                 args = {}
-                out = "error: arguments were not valid JSON"
+                out = "error: the tool input was cut off or not a JSON object. Call the tool again, with shorter input."
+            else:
+                out = desk.call(c["name"], args)
             first = out.splitlines()[0] if out else ""
             log(f"step {step}: {c['name']} {brief(args)} -> {len(out)} chars, {first[:60]}")
-            pending.append((c["call_id"], out))
+            pending.append((c["id"], out))
             if desk.finished:
                 break
 
@@ -385,6 +410,9 @@ def main():
                      encoding="utf-8")
         log(f"no memo from the model; wrote a stub to {desk._rel(p)}")
         return 2
+    if isinstance(model, ClaudeModel):
+        u = model.usage
+        log(f"tokens: {u['input']} input, {u['cache_read']} from cache, {u['output']} output")
     log(f"done in {time.time() - start:.0f} s, {step} steps. Memo: {desk._rel(desk.memo_path)}")
     return 0
 

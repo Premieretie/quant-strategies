@@ -12,8 +12,8 @@ Paper only. You never place a live order.
 - `strategies/<name>/strategy.py`: the 14 strategies. Shared code is in `strategies/_lib`. `worldquant-101-alphas` runs with `run.py` instead.
 - `bots/<name>/bot.py`: the 10 data bots. Shared code is in `bots/_common.py`.
 - Every folder has a `SKILL.md` with its rules, its flags and how to read its output.
-- `astra/night.md` is the prompt for one night run. `astra/agent.py` runs the same desk on the API.
-- Codex finds the skills through the links `.agents/skills/desks`, `.agents/skills/strategies` and `.agents/skills/bots`. `astra/setup.sh` or `astra/setup.ps1` makes them.
+- `astra/night.md` is the prompt for one night run. `astra/agent.py` runs the same desk on the Claude API.
+- Claude Code finds the skills through one link per skill in `.claude/skills/`. `astra/setup.sh` or `astra/setup.ps1` makes them. The repo also installs as a Claude Code plugin.
 
 ## All 34 skills
 
