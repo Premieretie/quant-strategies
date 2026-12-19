@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/Carm1ne6/quant-strategies">
-  <img alt="quant-strategies: the quant playbook your AI runs. A GPT-6.3 Astra agent, 14 fund strategies, 10 data bots and 10 desks for Codex, Claude Code and Grok Bot" src="assets/banner.png" width="100%">
+  <img alt="quant-strategies: the quant playbook your AI runs. A Claude Astra agent, 14 fund strategies, 10 data bots and 10 desks for Claude Code and Grok Bot" src="assets/banner.png" width="100%">
 </a>
 
 <br/>
@@ -10,7 +10,7 @@
 ![Strategies](https://img.shields.io/badge/fund_strategies-14-e5322d?style=flat-square)
 ![Bots](https://img.shields.io/badge/data_bots-10-1f2328?style=flat-square)
 ![Desks](https://img.shields.io/badge/desks-10-1f2328?style=flat-square)
-![GPT-6.3 Astra](https://img.shields.io/badge/GPT--6.3_Astra-agent-10a37f?style=flat-square)
+![Claude Astra](https://img.shields.io/badge/Claude_Opus_5.5-Astra_agent-d97757?style=flat-square&logo=claude&logoColor=white)
 ![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-d97757?style=flat-square&logo=claude&logoColor=white)
 ![Grok Bot](https://img.shields.io/badge/Grok_Bot-1_message-000000?style=flat-square)
 ![Mode](https://img.shields.io/badge/mode-paper_first-1a7f37?style=flat-square)
@@ -24,9 +24,9 @@
 
 ## 🤐 What is this?
 
-**The hedge fund playbook, opened up for your AI.** 34 skills for Codex, Claude Code and Grok Bot, every one of them runs, and a GPT-6.3 Astra agent that runs them all.
+**The hedge fund playbook, opened up for your AI.** 34 skills for Claude Code and Grok Bot, every one of them runs, and an Astra agent on Claude that runs them all.
 
-- 🤖 **A GPT-6.3 Astra agent that works the desk alone:** it reads the regime, checks what the funds bought, runs every strategy, kills what fails and leaves you one memo by morning. In Persistent mode it keeps going for up to 24 hours.
+- 🤖 **An Astra agent on Claude that works the desk alone:** it reads the regime, checks what the funds bought, runs every strategy, kills what fails and leaves you one memo by morning. Server-side compaction lets one run keep going for hours.
 - 🧠 **14 strategies the funds published themselves:** AQR's trend, carry and betting-against-beta, Bridgewater's All Weather, WorldQuant's 101 alphas, the Turtles' rules, Thorp's Kelly sizing, pairs trading and stat arb. Each one quotes its source and runs on free data.
 - 🛰️ **10 data bots on the feeds funds watch:** what Citadel, Bridgewater and Renaissance bought last quarter, where hedge funds sit in futures this week, insider buys, short volume, the VIX curve and crypto funding. Official sources, no API keys.
 - 🏦 **10 desks on the firms' own GitHub repos:** Jane Street, Goldman Sachs, BlackRock, Point72, Man Group, Microsoft and Google, plus Citadel Securities' FastFill rebuilt from the SEC's order and a market maker on a top model of Optiver's contest.
@@ -34,9 +34,9 @@
 
 An idea needs data, a test on years it never saw, a price and a size before it reaches your paper account. And before any new strategy goes to paper, Jane Street's own tutor skill quizzes **you** until you can explain it.
 
-## 🤖 The GPT-6.3 Astra agent
+## 🤖 The Astra agent on Claude
 
-OpenAI shipped GPT-6.3 Astra on December 11, and in Persistent mode it keeps working on one task for up to 24 hours. This repo gives it a desk to run. Astra reads [`AGENTS.md`](AGENTS.md), finds all 34 skills and works the night alone:
+Astra runs on Claude Opus 5.5 (`claude-opus-5-5`), in Claude Code or straight on the Claude API. It reads [`AGENTS.md`](AGENTS.md) (Claude Code loads it through [`CLAUDE.md`](CLAUDE.md)), finds all 34 skills and works the night alone:
 
 | Step | What it runs |
 |---|---|
@@ -46,25 +46,28 @@ OpenAI shipped GPT-6.3 Astra on December 11, and in Persistent mode it keeps wor
 | 4. Sizes a paper book | `thorp-kelly-sizing`, capped like `bridgewater-all-weather` |
 | 5. Leaves you one memo | `out/astra/<date>/memo.md`, every number copied from a file it made that night |
 
-**In Codex**, on any ChatGPT plan with GPT-6.3 Astra:
+**In Claude Code**, on a Claude plan or an API key:
 
 ```bash
-npm install -g @openai/codex
-git clone https://github.com/Carm1ne6/quant-strategies && cd quant-strategies
+curl -fsSL https://claude.ai/install.sh | bash     # Windows: irm https://claude.ai/install.ps1 | iex
+git clone https://github.com/Premieretie/quant-strategies && cd quant-strategies
 ./astra/setup.sh     # Windows: .\astra\setup.ps1
 ./astra/night.sh     # the whole desk, headless, memo by morning
 ./astra/desk.sh      # or talk to it
 ```
 
-For a run of up to 24 hours, turn on Persistent mode in Codex settings and start it with `ASTRA_EFFORT=persistent ./astra/night.sh`. Put `night.sh` in cron and it runs every night.
+`ASTRA_EFFORT` sets the thinking effort (`low`, `medium`, `high`, `xhigh` (default) or `max`), `ASTRA_MODEL` the model and `ASTRA_BUDGET_USD` a spending cap for one night. The headless run uses `--permission-mode dontAsk`, so Claude can only do what [`.claude/settings.json`](.claude/settings.json) allows: read the repo, run `python` and write inside `out/`. Put `night.sh` in cron and it runs every night.
 
-**On the API**, the same agent without Codex:
+**On the API**, the same agent without Claude Code:
 
 ```bash
 pip install -r astra/requirements.txt
-OPENAI_API_KEY=sk-... python astra/agent.py
+ant auth login                     # or: export ANTHROPIC_API_KEY=...
+python astra/agent.py              # claude-opus-5-5, effort xhigh, 8 hours max
 python astra/agent.py --dry-run    # every step on real data, no key needed
 ```
+
+`agent.py` uses the Anthropic Python SDK with adaptive thinking, prompt caching, server-side compaction for long nights and Anthropic's refusal fallback (`--no-fallback` turns it off). It can only run the bots and strategies, read inside `out/` and write inside `out/astra/`. There is no tool that places an order.
 
 ## ⚡ Install
 
@@ -214,8 +217,9 @@ Run the desk on BTC, ETH, NVDA and SPY with a $10K paper account.
 
 ```text
 quant-strategies/
-├── AGENTS.md                         GPT-6.3 Astra reads this first
-├── astra/                            night run, desk, setup and the API agent
+├── AGENTS.md                         Astra reads this first (CLAUDE.md points to it)
+├── astra/                            night run, desk, setup and the Claude API agent
+├── .claude/settings.json             what the headless Claude Code run may do
 ├── .claude-plugin/marketplace.json   one-command install in Claude Code
 ├── strategies/                       14 fund strategies + shared data and backtest code
 │   ├── worldquant-101-alphas/        alphas.py · run.py · SKILL.md
